@@ -948,13 +948,28 @@ createApp({
         const res = await response.json();
         if (res.status === 'success' && res.data && res.data.impressions) {
           const updatedList = res.data.impressions;
-          if (submittedPreviewUrl && updatedList.length > 0) {
-            updatedList[updatedList.length - 1].localPreviewUrl = submittedPreviewUrl;
+          const latestImp = updatedList.length > 0 ? updatedList[updatedList.length - 1] : null;
+          let imageSaveMissing = false;
+
+          if (submittedPreviewUrl) {
+            if (latestImp && (latestImp.imageFileId || latestImp.imageUrl || latestImp.thumbnailUrl)) {
+              // サーバー側に写真が正常に保存された場合のみ、即時表示用のローカルプレビューを補完
+              latestImp.localPreviewUrl = submittedPreviewUrl;
+            } else {
+              // 写真を添付したのにサーバーから画像情報が返ってこない（旧GASデプロイのまま等）
+              imageSaveMissing = true;
+            }
           }
+
           impressions.value = updatedList;
           newImpression.value = '';
           clearImpressionImage();
-          showToast('感想を送信しました！', 'success');
+
+          if (imageSaveMissing) {
+            showToast('⚠️ 感想写真はサーバーに保存されませんでした。GASが最新バージョンでデプロイされているか確認してください。', 'error');
+          } else {
+            showToast('感想を送信しました！', 'success');
+          }
           fetchDriveFiles(true);
         } else {
           showToast(res.message || '送信に失敗しました', 'error');
