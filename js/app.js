@@ -113,12 +113,145 @@ createApp({
     // 感想文状態
     const impressions = ref([]);
     const newImpression = ref('');
+    const newImpressionImage = ref(null); // { base64, mimeType, name, previewUrl }
+    const impressionFileInput = ref(null);
     const isSubmittingImpression = ref(false);
+    const enlargedImage = ref(null); // { url, fileId, name, date, text }
 
     // UIタブ
-    const activeTab = ref('words'); // 'words' | 'model' | 'correction' | 'impressions'
+    const activeTab = ref('words'); // 'words' | 'model' | 'correction' | 'impressions' | 'favorites'
     const modelLevel = ref('beginner'); // 'beginner' | 'intermediate'
     const essayTextarea = ref(null);
+
+    // お気に入り単語 & フラッシュカード状態 (localStorage保存)
+    const FAV_STORAGE_KEY = 'cn_photo_essay_favorite_words';
+    const loadFavoriteWords = () => {
+      try {
+        const raw = safeStorage.get(FAV_STORAGE_KEY, '[]');
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    };
+    const favoriteWords = ref(loadFavoriteWords());
+    const favViewMode = ref('list'); // 'list' | 'flashcard'
+    const flashcardDeck = ref([...favoriteWords.value]);
+    const flashcardIndex = ref(0);
+    const isFlashcardFlipped = ref(false);
+    const flashcardDirection = ref('cn-to-ja'); // 'cn-to-ja' | 'ja-to-cn'
+    const showFlashcardFrontPinyin = ref(false);
+
+    const saveFavoriteWordsToStorage = () => {
+      safeStorage.set(FAV_STORAGE_KEY, JSON.stringify(favoriteWords.value));
+    };
+
+    const isFavoriteWord = (wordStr) => {
+      if (!wordStr) return false;
+      return favoriteWords.value.some(item => item.word === wordStr);
+    };
+
+    const toggleFavoriteWord = (wordObj) => {
+      if (!wordObj || !wordObj.word) return;
+      const idx = favoriteWords.value.findIndex(item => item.word === wordObj.word);
+      if (idx !== -1) {
+        favoriteWords.value.splice(idx, 1);
+        saveFavoriteWordsToStorage();
+        showToast(`「${wordObj.word}」をお気に入りから解除しました`, 'info');
+
+        // フラッシュカードデッキからも同期削除
+        const deckIdx = flashcardDeck.value.findIndex(item => item.word === wordObj.word);
+        if (deckIdx !== -1) {
+          flashcardDeck.value.splice(deckIdx, 1);
+          if (flashcardIndex.value >= flashcardDeck.value.length) {
+            flashcardIndex.value = Math.max(0, flashcardDeck.value.length - 1);
+          }
+          isFlashcardFlipped.value = false;
+        }
+      } else {
+        const entry = {
+          word: wordObj.word,
+          pinyin: wordObj.pinyin || '',
+          pos: wordObj.pos || '',
+          meaning: wordObj.meaning || '',
+          example_cn: wordObj.example_cn || '',
+          example_pinyin: wordObj.example_pinyin || '',
+          example_ja: wordObj.example_ja || '',
+          addedAt: new Date().toISOString()
+        };
+        favoriteWords.value.unshift(entry);
+        saveFavoriteWordsToStorage();
+        flashcardDeck.value.push(entry);
+        showToast(`⭐「${wordObj.word}」をお気に入りに登録しました！`, 'success');
+      }
+    };
+
+    const clearAllFavoriteWords = () => {
+      if (!favoriteWords.value.length) return;
+      if (!confirm(`お気に入りに登録された全 ${favoriteWords.value.length} 語を削除しますか？`)) return;
+      favoriteWords.value = [];
+      flashcardDeck.value = [];
+      flashcardIndex.value = 0;
+      isFlashcardFlipped.value = false;
+      saveFavoriteWordsToStorage();
+      showToast('お気に入り単語をすべて削除しました', 'info');
+    };
+
+    const openFavoritesTab = (mode = 'list') => {
+      activeTab.value = 'favorites';
+      if (mode === 'flashcard') {
+        startFlashcards();
+      } else {
+        favViewMode.value = 'list';
+      }
+    };
+
+    const startFlashcards = () => {
+      favViewMode.value = 'flashcard';
+      flashcardDeck.value = [...favoriteWords.value];
+      flashcardIndex.value = 0;
+      isFlashcardFlipped.value = false;
+    };
+
+    const currentFlashcard = computed(() => {
+      if (!flashcardDeck.value || flashcardDeck.value.length === 0) return null;
+      const idx = Math.min(Math.max(0, flashcardIndex.value), flashcardDeck.value.length - 1);
+      return flashcardDeck.value[idx];
+    });
+
+    const flipFlashcard = () => {
+      isFlashcardFlipped.value = !isFlashcardFlipped.value;
+    };
+
+    const nextFlashcard = () => {
+      if (!flashcardDeck.value.length) return;
+      isFlashcardFlipped.value = false;
+      flashcardIndex.value = (flashcardIndex.value + 1) % flashcardDeck.value.length;
+    };
+
+    const prevFlashcard = () => {
+      if (!flashcardDeck.value.length) return;
+      isFlashcardFlipped.value = false;
+      flashcardIndex.value = (flashcardIndex.value - 1 + flashcardDeck.value.length) % flashcardDeck.value.length;
+    };
+
+    const shuffleFlashcards = () => {
+      if (flashcardDeck.value.length <= 1) return;
+      const arr = [...flashcardDeck.value];
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      flashcardDeck.value = arr;
+      flashcardIndex.value = 0;
+      isFlashcardFlipped.value = false;
+      showToast('🔀 フラッシュカードの順番をシャッフルしました', 'info');
+    };
+
+    const toggleFlashcardDirection = () => {
+      flashcardDirection.value = flashcardDirection.value === 'cn-to-ja' ? 'ja-to-cn' : 'cn-to-ja';
+      isFlashcardFlipped.value = false;
+    };
 
     // トースト通知
     const toasts = ref([]);
@@ -281,6 +414,8 @@ createApp({
           isFromCache.value = false;
           userEssay.value = '';
           impressions.value = [];
+          newImpression.value = '';
+          clearImpressionImage();
 
           showToast('画像を読み込みました。「✨ AIで画像を解析」を押してください', 'info');
         };
@@ -393,6 +528,8 @@ createApp({
       }
 
       // モーダルを即座に閉じる（待ち時間なし！）
+      newImpression.value = '';
+      clearImpressionImage();
       closeDriveModal();
 
       // 3. もし手元に解析データがない場合、バックグラウンドで取得
@@ -665,13 +802,131 @@ createApp({
 
 
 
-    // 感想文送信リクエスト
+    // 感想用写真の選択・リサイズ処理
+    const handleImpressionFileChange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        showToast('画像ファイルを選択してください', 'warning');
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 800;
+          let width = img.width;
+          let height = img.height;
+
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+
+          const mimeType = 'image/jpeg';
+          const base64 = canvas.toDataURL(mimeType, 0.80);
+
+          newImpressionImage.value = {
+            base64: base64,
+            mimeType: mimeType,
+            name: file.name,
+            previewUrl: base64
+          };
+        };
+        img.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    const clearImpressionImage = () => {
+      newImpressionImage.value = null;
+      if (impressionFileInput.value) {
+        impressionFileInput.value.value = '';
+      }
+    };
+
+    // 感想オブジェクトからサムネイルURL・拡大画像URLを取得
+    const getImpressionThumbUrl = (imp) => {
+      if (!imp) return '';
+      if (imp.localPreviewUrl) return imp.localPreviewUrl;
+      if (imp.thumbnailUrl) return imp.thumbnailUrl;
+      if (imp.imageUrl) return imp.imageUrl;
+      if (imp.imageFileId) return `https://drive.google.com/thumbnail?id=${imp.imageFileId}&sz=w200`;
+      return '';
+    };
+
+    const getImpressionLargeUrl = (imp) => {
+      if (!imp) return '';
+      if (imp.localPreviewUrl) return imp.localPreviewUrl;
+      if (imp.imageUrl) return imp.imageUrl;
+      if (imp.imageFileId) return `https://drive.google.com/thumbnail?id=${imp.imageFileId}&sz=w1000`;
+      if (imp.thumbnailUrl) return imp.thumbnailUrl;
+      return '';
+    };
+
+    // 感想の添付写真をクリックして拡大表示
+    const openEnlargedImage = (imp) => {
+      const url = getImpressionLargeUrl(imp);
+      if (!url) return;
+      enlargedImage.value = {
+        url: url,
+        fileId: imp.imageFileId || '',
+        name: imp.name || '投稿写真',
+        date: imp.date || '',
+        text: imp.text || ''
+      };
+    };
+
+    const closeEnlargedImage = () => {
+      enlargedImage.value = null;
+    };
+
+    // 感想サムネイル読み込みエラー時のフォールバック
+    const handleImpressionImageError = (imp, e) => {
+      if (!imp || !imp.imageFileId) return;
+      const fileId = imp.imageFileId;
+      const currentSrc = (e && e.target && e.target.src) ? e.target.src : '';
+      if (currentSrc.includes('drive.google.com/thumbnail')) {
+        const fallback1 = `https://lh3.googleusercontent.com/d/${fileId}=w300`;
+        imp.thumbnailUrl = fallback1;
+      } else if (currentSrc.includes('googleusercontent.com')) {
+        const fallback2 = `https://drive.google.com/uc?export=view&id=${fileId}`;
+        imp.thumbnailUrl = fallback2;
+      }
+    };
+
+    // 拡大画像モーダル読み込みエラー時のフォールバック
+    const handleEnlargedImageError = () => {
+      if (!enlargedImage.value || !enlargedImage.value.fileId) return;
+      const fileId = enlargedImage.value.fileId;
+      const currentSrc = enlargedImage.value.url || '';
+      if (currentSrc.includes('drive.google.com/thumbnail')) {
+        enlargedImage.value.url = `https://lh3.googleusercontent.com/d/${fileId}=w1000`;
+      } else if (currentSrc.includes('googleusercontent.com')) {
+        enlargedImage.value.url = `https://drive.google.com/uc?export=view&id=${fileId}`;
+      }
+    };
+
+    // 感想文送信リクエスト（写真添付にも対応）
     const submitImpression = async () => {
-      if (!newImpression.value.trim() || !currentImage.value || !currentImage.value.fileId) {
-        showToast('画像が保存されていないか、感想文が空です', 'warning');
+      if ((!newImpression.value.trim() && !newImpressionImage.value) || !currentImage.value || !currentImage.value.fileId) {
+        showToast('画像が保存されていないか、感想（文または写真）が空です', 'warning');
         return;
       }
       isSubmittingImpression.value = true;
+      const submittedPreviewUrl = newImpressionImage.value ? newImpressionImage.value.previewUrl : '';
       try {
         const payload = {
           action: 'add_impression',
@@ -679,6 +934,11 @@ createApp({
           name: nickname.value || '名無しさん',
           text: newImpression.value.trim()
         };
+        if (newImpressionImage.value) {
+          payload.imageBase64 = newImpressionImage.value.base64;
+          payload.mimeType = newImpressionImage.value.mimeType;
+          payload.imageName = newImpressionImage.value.name;
+        }
         const response = await fetch(gasUrl.value, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -687,9 +947,15 @@ createApp({
         });
         const res = await response.json();
         if (res.status === 'success' && res.data && res.data.impressions) {
-          impressions.value = res.data.impressions;
+          const updatedList = res.data.impressions;
+          if (submittedPreviewUrl && updatedList.length > 0) {
+            updatedList[updatedList.length - 1].localPreviewUrl = submittedPreviewUrl;
+          }
+          impressions.value = updatedList;
           newImpression.value = '';
+          clearImpressionImage();
           showToast('感想を送信しました！', 'success');
+          fetchDriveFiles(true);
         } else {
           showToast(res.message || '送信に失敗しました', 'error');
         }
@@ -869,9 +1135,15 @@ createApp({
       if (impressions.value && impressions.value.length > 0) {
         html += `<h2>5. 感想</h2>`;
         impressions.value.forEach(imp => {
+          const thumbSrc = getImpressionThumbUrl(imp);
+          const imgHtml = thumbSrc
+            ? `<img src="${thumbSrc}" style="width: 38px; height: 38px; object-fit: cover; border-radius: 5px; border: 1px solid #cbd5e1; vertical-align: middle; margin-left: 6px;">`
+            : '';
           html += `<div class="impression no-break">
-            <strong>${imp.name}</strong> <span style="color: #64748b; font-size: 12px;">(${imp.date})</span><br>
-            ${imp.text.replace(/\n/g, '<br>')}
+            <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">
+              <strong>${imp.name}</strong>${imgHtml} <span style="color: #64748b; font-size: 12px;">(${imp.date})</span>
+            </div>
+            ${(imp.text || '').replace(/\n/g, '<br>')}
           </div>`;
         });
       }
@@ -945,8 +1217,39 @@ createApp({
       // 感想文
       impressions,
       newImpression,
+      newImpressionImage,
+      impressionFileInput,
       isSubmittingImpression,
+      handleImpressionFileChange,
+      clearImpressionImage,
+      getImpressionThumbUrl,
+      getImpressionLargeUrl,
+      enlargedImage,
+      openEnlargedImage,
+      closeEnlargedImage,
+      handleImpressionImageError,
+      handleEnlargedImageError,
       submitImpression,
+
+      // お気に入り単語 & フラッシュカード
+      favoriteWords,
+      favViewMode,
+      flashcardDeck,
+      flashcardIndex,
+      isFlashcardFlipped,
+      flashcardDirection,
+      showFlashcardFrontPinyin,
+      currentFlashcard,
+      isFavoriteWord,
+      toggleFavoriteWord,
+      clearAllFavoriteWords,
+      openFavoritesTab,
+      startFlashcards,
+      flipFlashcard,
+      nextFlashcard,
+      prevFlashcard,
+      shuffleFlashcards,
+      toggleFlashcardDirection,
 
       // UI
       activeTab,
